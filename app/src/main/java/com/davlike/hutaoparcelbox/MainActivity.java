@@ -40,6 +40,7 @@ import android.widget.TextView;
 public final class MainActivity extends Activity {
     private static final int SECTION_IDENTITY = 0, SECTION_PARCELS = 1, SECTION_MORE = 2;
     private static final int PLATFORM_TAOBAO = 0, PLATFORM_PDD = 1, PLATFORM_CAINIAO = 2, PLATFORM_JD = 3;
+    private static final int REQUEST_PLATFORM_LOGIN = 2001;
     private static final String[] PLATFORM_NAMES = {"淘宝", "拼多多", "菜鸟", "京东"};
     private static final int[] PLATFORM_ICONS = {
         R.drawable.ic_taobao, R.drawable.ic_pinduoduo,
@@ -96,7 +97,7 @@ public final class MainActivity extends Activity {
     private int section = SECTION_IDENTITY;
     private boolean accountOpen;
     private boolean orderOpen;
-    private int[] identityOrder = {PLATFORM_TAOBAO, PLATFORM_PDD, PLATFORM_CAINIAO};
+    private int[] identityOrder = {PLATFORM_TAOBAO, PLATFORM_PDD, PLATFORM_JD, PLATFORM_CAINIAO};
     private int[] parcelsOrder = {PLATFORM_TAOBAO, PLATFORM_PDD, PLATFORM_JD};
     private final boolean[] identityHidden = new boolean[4];
     private final boolean[] parcelsHidden = new boolean[4];
@@ -108,9 +109,10 @@ public final class MainActivity extends Activity {
     private final boolean[] signedIn = new boolean[4];
 
     private WebView browser;
-    private FrameLayout browserFrame, pinduoduoFrame, jdFrame, contentHost;
+    private FrameLayout browserFrame, pinduoduoFrame, jdFrame, jdIdentityFrame, contentHost;
     private PddPage pddPage;
     private JdPage jdPage;
+    private JdIdentityPage jdIdentityPage;
     private LinearLayout bottomBar;
     private final LinearLayout[] navItems = new LinearLayout[3];
     private final ImageView[] navIcons = new ImageView[3];
@@ -177,6 +179,8 @@ public final class MainActivity extends Activity {
     private final SiteDataClearer.Observer logoutListener = new SiteDataClearer.Observer() {
         @Override public void onStarted(int page) {
             setSignedIn(page, false);
+            identityScroll = null;
+            parcelsScroll = null;
             if (page == PLATFORM_TAOBAO) {
                 ++combineGeneration;
                 ++popupGeneration;
@@ -197,6 +201,7 @@ public final class MainActivity extends Activity {
                 pddPage.resetSessionView();
             } else if (page == PLATFORM_JD) {
                 jdPage.resetSessionView();
+                jdIdentityPage.resetSessionView();
             }
             stopShimmer();
             updateAllCardStates();
@@ -267,7 +272,7 @@ public final class MainActivity extends Activity {
         signedIn[PLATFORM_JD] = prefs.getBoolean(KEY_LOGIN_JD, false);
         pddAppMode = prefs.getBoolean(KEY_PDD_APP_MODE, false);
         identityOrder = loadOrder(prefs, KEY_IDENTITY_ORDER,
-            new int[]{PLATFORM_TAOBAO, PLATFORM_PDD, PLATFORM_CAINIAO});
+            new int[]{PLATFORM_TAOBAO, PLATFORM_PDD, PLATFORM_JD, PLATFORM_CAINIAO});
         parcelsOrder = loadOrder(prefs, KEY_PARCELS_ORDER,
             new int[]{PLATFORM_TAOBAO, PLATFORM_PDD, PLATFORM_JD});
         loadHidden(identityHidden, prefs, KEY_IDENTITY_HIDDEN);
@@ -644,6 +649,11 @@ public final class MainActivity extends Activity {
         jdFrame.setBackgroundColor(palette.surface);
         jdPage = new JdPage(this, value -> setSignedIn(PLATFORM_JD, value));
         jdFrame.addView(jdPage, new FrameLayout.LayoutParams(-1, -1));
+
+        jdIdentityFrame = new FrameLayout(this);
+        jdIdentityFrame.setBackgroundColor(palette.surface);
+        jdIdentityPage = new JdIdentityPage(this);
+        jdIdentityFrame.addView(jdIdentityPage, new FrameLayout.LayoutParams(-1, -1));
     }
 
     private void identityPage() {
@@ -697,7 +707,8 @@ public final class MainActivity extends Activity {
     }
 
     private PlatformCard buildPlatformCard(int targetSection, int platform) {
-        boolean webPlatform = platform <= PLATFORM_PDD;
+        boolean webPlatform = platform <= PLATFORM_PDD
+            || (platform == PLATFORM_JD && targetSection == SECTION_IDENTITY);
         boolean cainiaoIdentity = targetSection == SECTION_IDENTITY && platform == PLATFORM_CAINIAO;
         boolean jdParcels = targetSection == SECTION_PARCELS && platform == PLATFORM_JD;
         boolean embedded = webPlatform || jdParcels;
@@ -762,7 +773,7 @@ public final class MainActivity extends Activity {
                 refresh.setContentDescription("刷新" + cardTitle(targetSection, platform));
                 refresh.setClickable(true);
                 refresh.setFocusable(true);
-                refresh.setVisibility(expanded[platform] && !(platform == PLATFORM_PDD && pddAppMode)
+                refresh.setVisibility(expanded[platform] && signedIn[platform] && !(platform == PLATFORM_PDD && pddAppMode)
                     ? View.VISIBLE : View.GONE);
                 refresh.setOnClickListener(v -> refreshPlatform(target, index));
                 LinearLayout.LayoutParams refreshLayout = new LinearLayout.LayoutParams(dp(30), dp(30));
@@ -790,6 +801,9 @@ public final class MainActivity extends Activity {
             body.setBackgroundColor(palette.surface);
             bodyHeight = dp(300);
             body.setVisibility(expanded[platform] ? View.VISIBLE : View.GONE);
+            if (!signedIn[platform] && !(platform == PLATFORM_PDD && pddAppMode)) {
+                body.addView(buildLoginPromptPanel(platform), new FrameLayout.LayoutParams(-1, -1));
+            }
             card.addView(body, new LinearLayout.LayoutParams(-1, bodyHeight));
         } else if (cainiaoIdentity) {
             body = new FrameLayout(this);
@@ -805,6 +819,38 @@ public final class MainActivity extends Activity {
             card.setAlpha(0.78f);
         }
         return new PlatformCard(targetSection, platform, card, body, bodyHeight, status, refresh, chevron);
+    }
+
+    private View buildLoginPromptPanel(int platform) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER);
+        panel.setBackgroundColor(palette.surface);
+        panel.setPadding(dp(24), dp(18), dp(24), dp(18));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(PLATFORM_ICONS[platform]);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        panel.addView(icon, size(40, 40));
+
+        TextView title = label("请先登录" + PLATFORM_NAMES[platform], 14, palette.ink, true);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLayout = new LinearLayout.LayoutParams(-2, -2);
+        titleLayout.topMargin = dp(10);
+        panel.addView(title, titleLayout);
+
+        TextView hint = label("登录入口已移至“更多 → 账号绑定管理”", 12, palette.muted, false);
+        hint.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hintLayout = new LinearLayout.LayoutParams(-2, -2);
+        hintLayout.topMargin = dp(6);
+        panel.addView(hint, hintLayout);
+
+        TextView action = pill("前往账号绑定管理", true);
+        action.setOnClickListener(v -> openAccountPage());
+        LinearLayout.LayoutParams actionLayout = new LinearLayout.LayoutParams(-2, -2);
+        actionLayout.topMargin = dp(14);
+        panel.addView(action, actionLayout);
+        return panel;
     }
 
     private String cardTitle(int targetSection, int platform) {
@@ -826,7 +872,6 @@ public final class MainActivity extends Activity {
     }
 
     private void toggleCard(int targetSection, int platform) {
-        if (targetSection == SECTION_IDENTITY && platform == PLATFORM_JD) return;
         if (targetSection == SECTION_PARCELS && platform == PLATFORM_CAINIAO) return;
         boolean[] expanded = targetSection == SECTION_IDENTITY ? identityExpanded : parcelsExpanded;
         expanded[platform] = !expanded[platform];
@@ -971,7 +1016,8 @@ public final class MainActivity extends Activity {
         } else if (platform == PLATFORM_PDD) {
             pddPage.refreshPart(part);
         } else if (platform == PLATFORM_JD) {
-            jdPage.refresh();
+            if (targetSection == SECTION_IDENTITY) jdIdentityPage.refresh();
+            else jdPage.refresh();
         }
     }
 
@@ -1005,7 +1051,7 @@ public final class MainActivity extends Activity {
             }
         }
         if (card.refresh != null) {
-            boolean showRefresh = open && !(platform == PLATFORM_PDD && pddAppMode);
+            boolean showRefresh = open && signedIn[platform] && !(platform == PLATFORM_PDD && pddAppMode);
             card.refresh.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
         }
         if (card.chevron != null) {
@@ -1077,6 +1123,7 @@ public final class MainActivity extends Activity {
 
     private void activatePlatform(int platform) {
         if (section == SECTION_MORE) return;
+        if (!signedIn[platform]) return;
         if (platform == PLATFORM_TAOBAO) {
             if (!SiteDataClearer.isBusy()) ensureBrowser();
             applyTaobaoMode();
@@ -1088,7 +1135,11 @@ public final class MainActivity extends Activity {
                 applyPddMode();
             }
         } else if (platform == PLATFORM_JD) {
-            if (section == SECTION_PARCELS && !SiteDataClearer.isBusy()) {
+            if (SiteDataClearer.isBusy()) return;
+            if (section == SECTION_IDENTITY) {
+                jdIdentityPage.showPage();
+                jdIdentityPage.resumePage(true);
+            } else if (section == SECTION_PARCELS) {
                 jdPage.showPage(!signedIn[PLATFORM_JD]);
                 jdPage.resumePage(true);
             }
@@ -1223,13 +1274,19 @@ public final class MainActivity extends Activity {
         updateAllCardStates();
         updateChrome();
         if (!SiteDataClearer.isBusy()) {
-            if (isExpanded(PLATFORM_TAOBAO)) activatePlatform(PLATFORM_TAOBAO);
-            if (isExpanded(PLATFORM_PDD) && !pddAppMode) activatePlatform(PLATFORM_PDD);
-            else pddPage.idlePage();
-            if (section == SECTION_PARCELS && isExpanded(PLATFORM_JD)) {
+            if (signedIn[PLATFORM_TAOBAO] && isExpanded(PLATFORM_TAOBAO)) {
+                activatePlatform(PLATFORM_TAOBAO);
+            }
+            if (signedIn[PLATFORM_PDD] && isExpanded(PLATFORM_PDD) && !pddAppMode) {
+                activatePlatform(PLATFORM_PDD);
+            } else {
+                pddPage.idlePage();
+            }
+            if (signedIn[PLATFORM_JD] && isExpanded(PLATFORM_JD)) {
                 activatePlatform(PLATFORM_JD);
             } else {
                 jdPage.idlePage();
+                jdIdentityPage.idlePage();
             }
         }
         applyWebBackground();
@@ -1245,20 +1302,24 @@ public final class MainActivity extends Activity {
         if (jdFrame != null && jdFrame.getParent() instanceof ViewGroup) {
             ((ViewGroup) jdFrame.getParent()).removeView(jdFrame);
         }
+        if (jdIdentityFrame != null && jdIdentityFrame.getParent() instanceof ViewGroup) {
+            ((ViewGroup) jdIdentityFrame.getParent()).removeView(jdIdentityFrame);
+        }
     }
 
     private void attachWebViews(PlatformCard[] cards) {
         PlatformCard taobao = cards[PLATFORM_TAOBAO];
-        if (browserFrame != null && taobao != null && taobao.body != null) {
+        if (signedIn[PLATFORM_TAOBAO] && browserFrame != null && taobao != null && taobao.body != null) {
             taobao.body.addView(browserFrame, new FrameLayout.LayoutParams(-1, -1));
         }
         PlatformCard pdd = cards[PLATFORM_PDD];
-        if (!pddAppMode && pinduoduoFrame != null && pdd != null && pdd.body != null) {
+        if (signedIn[PLATFORM_PDD] && !pddAppMode && pinduoduoFrame != null && pdd != null && pdd.body != null) {
             pdd.body.addView(pinduoduoFrame, new FrameLayout.LayoutParams(-1, -1));
         }
         PlatformCard jd = cards[PLATFORM_JD];
-        if (jd != null && jd.body != null && jdFrame != null) {
-            jd.body.addView(jdFrame, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout jdContent = section == SECTION_IDENTITY ? jdIdentityFrame : jdFrame;
+        if (signedIn[PLATFORM_JD] && jd != null && jd.body != null && jdContent != null) {
+            jd.body.addView(jdContent, new FrameLayout.LayoutParams(-1, -1));
         }
     }
 
@@ -1567,7 +1628,8 @@ public final class MainActivity extends Activity {
             if (card == null) continue;
             boolean cainiaoIdentity = identity && platform == PLATFORM_CAINIAO;
             boolean jdParcels = !identity && platform == PLATFORM_JD;
-            if (platform > PLATFORM_PDD && !cainiaoIdentity && !jdParcels) {
+            boolean jdIdentity = identity && platform == PLATFORM_JD;
+            if (platform > PLATFORM_PDD && !cainiaoIdentity && !jdParcels && !jdIdentity) {
                 card.status.setText("即将上线");
                 card.status.setTextColor(palette.muted);
                 continue;
@@ -2085,17 +2147,33 @@ public final class MainActivity extends Activity {
             openPddApp(SECTION_IDENTITY);
             return;
         }
-        boolean hidden = isPlatformHidden(platform);
-        if (hidden) {
-            showHiddenPlatformDialog(platform, () -> continuePlatformLogin(platform));
+        if (isPlatformHidden(platform)) {
+            showHiddenPlatformDialog(platform, () -> startPlatformLogin(platform));
             return;
         }
-        continuePlatformLogin(platform);
+        startPlatformLogin(platform);
+    }
+
+    private void startPlatformLogin(int platform) {
+        android.content.Intent intent = new android.content.Intent(this, PlatformLoginActivity.class);
+        intent.putExtra(PlatformLoginActivity.EXTRA_PLATFORM, platform);
+        startActivityForResult(intent, REQUEST_PLATFORM_LOGIN);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode,
+                                              android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_PLATFORM_LOGIN || resultCode != RESULT_OK || data == null) return;
+        int platform = data.getIntExtra(PlatformLoginActivity.EXTRA_PLATFORM, -1);
+        if (platform < 0 || platform >= PLATFORM_NAMES.length) return;
+        identityScroll = null;
+        parcelsScroll = null;
+        setSignedIn(platform, true);
+        renderContent();
     }
 
     private boolean isPlatformHidden(int platform) {
-        return platform == PLATFORM_JD
-            ? parcelsHidden[platform] : identityHidden[platform];
+        return identityHidden[platform];
     }
 
     private void showHiddenPlatformDialog(int platform, Runnable continueAction) {
@@ -2112,15 +2190,9 @@ public final class MainActivity extends Activity {
     }
 
     private void restorePlatformVisibility(int platform) {
-        if (platform == PLATFORM_JD) {
-            parcelsHidden[platform] = false;
-            persistHidden(SECTION_PARCELS);
-            parcelsScroll = null;
-        } else {
-            identityHidden[platform] = false;
-            persistHidden(SECTION_IDENTITY);
-            identityScroll = null;
-        }
+        identityHidden[platform] = false;
+        persistHidden(SECTION_IDENTITY);
+        identityScroll = null;
     }
 
     private void requestLogout(int platform) {
@@ -2129,29 +2201,6 @@ public final class MainActivity extends Activity {
             return;
         }
         confirmLogout(platform);
-    }
-
-    private void continuePlatformLogin(int platform) {
-        if (platform == PLATFORM_JD) {
-            section = SECTION_PARCELS;
-            parcelsExpanded[platform] = true;
-            accountOpen = false;
-            rememberState();
-            renderContent();
-            PlatformCard card = parcelsCards[platform];
-            if (card != null) scrollToCard(parcelsScroll, card.card);
-            return;
-        }
-        section = SECTION_IDENTITY;
-        identityExpanded[platform] = true;
-        accountOpen = false;
-        rememberState();
-        renderContent();
-        PlatformCard card = identityCards[platform];
-        if (card != null) scrollToCard(identityScroll, card.card);
-        if (platform == PLATFORM_PDD && !pddAppMode && !signedIn[PLATFORM_PDD]) {
-            showPddModeDialog(true);
-        }
     }
 
     private void confirmLogout(int platform) {
@@ -2231,6 +2280,9 @@ public final class MainActivity extends Activity {
         contentHost.setPadding(0, 0, 0, padding);
         if (padding > 0 && isExpanded(PLATFORM_PDD)) {
             pddPage.post(pddPage::scrollFocusedInput);
+        }
+        if (padding > 0 && section == SECTION_IDENTITY && isExpanded(PLATFORM_JD)) {
+            jdIdentityPage.post(jdIdentityPage::scrollFocusedInput);
         }
         if (padding > 0 && section == SECTION_PARCELS && isExpanded(PLATFORM_JD)) {
             jdPage.post(jdPage::scrollFocusedInput);
@@ -2759,6 +2811,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (isExpanded(PLATFORM_PDD) && pddPage.goBack()) return;
+        if (section == SECTION_IDENTITY && isExpanded(PLATFORM_JD) && jdIdentityPage.goBack()) return;
         if (section == SECTION_PARCELS && isExpanded(PLATFORM_JD) && jdPage.goBack()) return;
         if (isExpanded(PLATFORM_TAOBAO) && browser != null && browser.canGoBack()) {
             hideError();
@@ -2788,6 +2841,7 @@ public final class MainActivity extends Activity {
         if (browser != null) browser.onPause();
         pddPage.pausePage();
         jdPage.pausePage();
+        jdIdentityPage.pausePage();
         super.onPause();
     }
 
@@ -2799,14 +2853,21 @@ public final class MainActivity extends Activity {
             return;
         }
         if (browser != null) browser.onResume();
-        boolean pddActive = isExpanded(PLATFORM_PDD) && !pddAppMode;
+        boolean pddActive = signedIn[PLATFORM_PDD] && isExpanded(PLATFORM_PDD) && !pddAppMode;
         pddPage.resumePage(pddActive);
-        boolean jdActive = section == SECTION_PARCELS && isExpanded(PLATFORM_JD);
+        boolean jdActive = signedIn[PLATFORM_JD]
+            && section == SECTION_PARCELS && isExpanded(PLATFORM_JD);
+        boolean jdIdentityActive = signedIn[PLATFORM_JD]
+            && section == SECTION_IDENTITY && isExpanded(PLATFORM_JD);
         jdPage.resumePage(jdActive);
+        jdIdentityPage.resumePage(jdIdentityActive);
         if (section != SECTION_MORE) {
-            if (isExpanded(PLATFORM_TAOBAO) && browser == null) ensureBrowser();
+            if (signedIn[PLATFORM_TAOBAO] && isExpanded(PLATFORM_TAOBAO) && browser == null) {
+                ensureBrowser();
+            }
             if (pddActive) pddPage.showPage();
-            if (jdActive) jdPage.showPage(!signedIn[PLATFORM_JD]);
+            if (jdActive) jdPage.showPage(false);
+            if (jdIdentityActive) jdIdentityPage.showPage();
         }
         if (transitionPanel != null && transitionPanel.getVisibility() == View.VISIBLE) startShimmer();
     }
@@ -2818,6 +2879,7 @@ public final class MainActivity extends Activity {
         popupGeneration++;
         pddPage.destroyPage();
         jdPage.destroyPage();
+        jdIdentityPage.destroyPage();
         if (pddModeDialog != null) pddModeDialog.dismiss();
         if (popupDialog != null) popupDialog.dismiss();
         if (browser != null) {
